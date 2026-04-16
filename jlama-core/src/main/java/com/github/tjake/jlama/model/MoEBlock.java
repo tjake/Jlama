@@ -99,6 +99,7 @@ public class MoEBlock implements FeedForward {
 
                 // Apply the selected experts to the input
                 for (int i = 0; i < numberOfExpertsPerToken; i++) {
+                    float gateWeight = expertResults.get(0, selectedExperts[i]);
                     batchWeights[0] = fullyConnectedWeights[selectedExperts[i]];
                     batchWeights[1] = upProjectionWeights[selectedExperts[i]];
                     AbstractTensor projectionWeight = projectionWeights[selectedExperts[i]];
@@ -128,13 +129,15 @@ public class MoEBlock implements FeedForward {
 
                     tensorReducer.ifPresent(func -> func.accept(Collections.singletonList(buf)));
 
-                    // matmul the projection and sum into result
+                    // matmul the projection and scale by gate weight
                     try (AbstractTensor bufq = model.maybeQuantize(buf)) {
                         VectorMath.pchunk(0, model.c.embeddingLength, (chunkStart, chunkSize) -> {
                             TensorOperationsProvider.get()
                                 .dotProductChunk(moeResult, bufq, projectionWeight, 0, hiddenLength, chunkStart, chunkSize);
                         });
                     }
+
+                    TensorOperationsProvider.get().scale(gateWeight, moeResult, 0, model.c.embeddingLength);
 
                     if (i == 0) {
                         result.copyFrom(moeResult, 0, 0, model.c.embeddingLength);
