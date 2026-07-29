@@ -19,10 +19,16 @@ import static com.github.tjake.jlama.safetensors.tokenizer.BPETokenizer.alteredB
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.DeserializationContext;
+import com.fasterxml.jackson.databind.JsonDeserializer;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.github.tjake.jlama.safetensors.prompt.PromptSupport;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.*;
 
+import java.io.IOException;
 import java.text.Normalizer;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -59,6 +65,7 @@ public class TokenizerModel {
     public final boolean byteFallback;
 
     @JsonProperty("vocab")
+    @JsonDeserialize(using = VocabDeserializer.class)
     public final BiMap<String, Long> vocabLookup;
 
     @JsonProperty("merges")
@@ -86,7 +93,7 @@ public class TokenizerModel {
         @JsonProperty("unk_token") String unkToken,
         @JsonProperty("fuse_unk") boolean fuseUnk,
         @JsonProperty("byte_fallback") boolean byteFallback,
-        @JsonProperty("vocab") Map<String, Long> vocabLookup,
+        @JsonProperty("vocab") @JsonDeserialize(using = VocabDeserializer.class) Map<String, Long> vocabLookup,
         @JsonProperty("ignore_merges") Boolean ignoreMerges,
         @JsonProperty("merges") List<Object> merges
     ) {
@@ -94,7 +101,7 @@ public class TokenizerModel {
         this.unkToken = unkToken;
         this.fuseUnk = fuseUnk;
         this.byteFallback = byteFallback;
-        this.vocabLookup = HashBiMap.create(vocabLookup);
+        this.vocabLookup = vocabLookup == null ? HashBiMap.create() : HashBiMap.create(vocabLookup);
         this.ignoreMerges = ignoreMerges != null && ignoreMerges;
         this.merges = new HashMap<>();
         if (merges != null) {
@@ -483,6 +490,30 @@ public class TokenizerModel {
         @JsonCreator
         public Pattern(@JsonProperty("Regex") String regex) {
             this.regex = java.util.regex.Pattern.compile(regex);
+        }
+    }
+
+    public static class VocabDeserializer extends JsonDeserializer<Map<String, Long>> {
+        @Override
+        public Map<String, Long> deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+            JsonNode node = p.getCodec().readTree(p);
+            Map<String, Long> map = new LinkedHashMap<>();
+            if (node.isObject()) {
+                Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
+                while (fields.hasNext()) {
+                    Map.Entry<String, JsonNode> field = fields.next();
+                    map.put(field.getKey(), field.getValue().asLong());
+                }
+            } else if (node.isArray()) {
+                for (JsonNode entry : node) {
+                    if (entry.isArray() && entry.size() >= 2) {
+                        String token = entry.get(0).asText();
+                        long id = entry.get(1).asLong();
+                        map.put(token, id);
+                    }
+                }
+            }
+            return map;
         }
     }
 }
