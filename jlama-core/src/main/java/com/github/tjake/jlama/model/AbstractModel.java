@@ -527,14 +527,14 @@ public abstract class AbstractModel implements Generator {
             encoded = Arrays.copyOfRange(encoded, 1, encoded.length);
         }
 
-        Preconditions.checkArgument(encoded.length < c.contextLength && encoded.length < ntokens, "Prompt exceeds max tokens");
+        // Prompt length is limited by the model context window only.
+        // ntokens is the max number of tokens to generate (see Generator javadoc), not a prompt cap.
+        Preconditions.checkArgument(encoded.length < c.contextLength, "Prompt exceeds max tokens");
 
         try (KvBufferCache.KvBuffer kvmem = kvBufferCache.getKvBuffer(sessionId)) { // k and v for context window
             int startPos = kvmem.getCurrentContextPosition(); // Number of tokens in the buffer
 
             logger.debug("Starting at token {} for session {} with prompt {}", startPos, sessionId, promptContext.getPrompt());
-
-            if (ntokens > c.contextLength) ntokens = c.contextLength;
 
             FinishReason reason = FinishReason.MAX_TOKENS;
             int promptLength;
@@ -557,6 +557,10 @@ public abstract class AbstractModel implements Generator {
                     promptTokens = Arrays.stream(encoded).mapToInt(Ints::checkedCast).toArray();
                     promptLength = encoded.length;
                 }
+
+                // Generate up to ntokens after the prompt, capped by remaining context
+                int promptEnd = startPos + promptTokens.length;
+                int generationLimit = Math.min(c.contextLength, promptEnd + ntokens);
 
                 long start = System.currentTimeMillis();
                 long promptStart = start;
@@ -587,7 +591,7 @@ public abstract class AbstractModel implements Generator {
                 }
 
                 start = System.currentTimeMillis();
-                for (int i = startPos + promptTokens.length; i < ntokens; i++) {
+                for (int i = promptEnd; i < generationLimit; i++) {
                     AbstractTensor output = forward(next, i, kvmem);
                     tokensGenerated++;
 
