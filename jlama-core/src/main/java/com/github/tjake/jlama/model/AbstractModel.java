@@ -690,8 +690,13 @@ public abstract class AbstractModel implements Generator {
                 }
             }
 
-            // Remove duplicates
-            toolCalls = toolCalls.stream().sorted(Comparator.comparing(ToolCall::getName)).distinct().collect(Collectors.toList());
+            // Drop incomplete calls (e.g. prose JSON without a name) then de-dupe.
+            // Comparator.comparing(ToolCall::getName) NPEs when name is null (#206).
+            toolCalls = normalizeToolCalls(toolCalls);
+            if (toolCalls.isEmpty()) {
+                logger.warn("Tool call detected but no valid tool call found in response: {}", response.responseText);
+                return response;
+            }
 
             for (int i = 0; i < toolCalls.size(); i++) {
                 // Standard is to use 9 digit ids
@@ -704,5 +709,17 @@ public abstract class AbstractModel implements Generator {
         }
 
         return response;
+    }
+
+    /**
+     * Filters tool calls with missing/blank names, sorts by name (null-safe), and de-duplicates.
+     * Package-private so unit tests exercise the same path as {@link #postProcessResponse}.
+     */
+    static List<ToolCall> normalizeToolCalls(List<ToolCall> toolCalls) {
+        return toolCalls.stream()
+            .filter(tc -> tc.getName() != null && !tc.getName().isBlank())
+            .sorted(Comparator.comparing(ToolCall::getName, Comparator.nullsLast(String::compareTo)))
+            .distinct()
+            .collect(Collectors.toList());
     }
 }
