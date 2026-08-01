@@ -33,10 +33,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.stream.Collectors;
 
 import org.junit.Assert;
 import org.junit.Assume;
@@ -417,10 +416,64 @@ public class TestCorrectness {
             }
         }
 
-        // Remove duplicates
-        toolCalls = toolCalls.stream().sorted(Comparator.comparing(ToolCall::getName)).distinct().collect(Collectors.toList());
+        // Remove duplicates (same path as AbstractModel.postProcessResponse)
+        toolCalls = AbstractModel.normalizeToolCalls(toolCalls);
 
         Assert.assertEquals(2, toolCalls.size());
+    }
+
+    /**
+     * Regression for #206: when the model mentions a tool name in prose and extracted JSON
+     * has a null name, sorting must not NPE and incomplete calls must be dropped.
+     */
+    @Test
+    public void testToolParseNullNameDoesNotNpe() throws JsonProcessingException {
+        String input =
+            "You can use zap_start_spider to start the spider.\n"
+                + "Here is some unrelated JSON from the answer: {\"status\": \"ok\", \"count\": 1}\n"
+                + "And a real tool call:\n"
+                + "{\"name\": \"zap_start_spider\", \"arguments\": {\"url\": \"http://example.com\"}}\n"
+                + "And another incomplete object: {\"arguments\": {\"foo\": \"bar\"}}\n";
+
+        List<String> jsonCalls = JsonSupport.extractJsonFromString(input);
+        Assert.assertTrue(jsonCalls.size() >= 2);
+
+        List<ToolCall> toolCalls = new ArrayList<>(jsonCalls.size());
+        for (String jsonCall : jsonCalls) {
+            if (jsonCall.startsWith("[")) {
+                List<ToolCall> toolCallList = JsonSupport.om.readValue(jsonCall, new TypeReference<>() {
+                });
+                toolCalls.addAll(toolCallList);
+            } else {
+                ToolCall toolCall = JsonSupport.om.readValue(jsonCall, ToolCall.class);
+                toolCalls.add(toolCall);
+            }
+        }
+
+        // Precondition: at least one parsed call has a null name (the NPE trigger)
+        Assert.assertTrue(toolCalls.stream().anyMatch(tc -> tc.getName() == null));
+
+        // Old code: Comparator.comparing(ToolCall::getName) → NPE
+        toolCalls = AbstractModel.normalizeToolCalls(toolCalls);
+
+        Assert.assertEquals(1, toolCalls.size());
+        Assert.assertEquals("zap_start_spider", toolCalls.get(0).getName());
+    }
+
+    @Test
+    public void testNormalizeToolCallsDropsBlankAndDedupes() {
+        List<ToolCall> toolCalls = new ArrayList<>();
+        toolCalls.add(new ToolCall(null, Map.of("a", 1)));
+        toolCalls.add(new ToolCall("  ", Map.of("b", 2)));
+        toolCalls.add(new ToolCall("beta", Map.of("x", 1)));
+        toolCalls.add(new ToolCall("alpha", Map.of("y", 2)));
+        toolCalls.add(new ToolCall("alpha", Map.of("y", 2))); // duplicate
+
+        List<ToolCall> normalized = AbstractModel.normalizeToolCalls(toolCalls);
+
+        Assert.assertEquals(2, normalized.size());
+        Assert.assertEquals("alpha", normalized.get(0).getName());
+        Assert.assertEquals("beta", normalized.get(1).getName());
     }
 
     @Test
