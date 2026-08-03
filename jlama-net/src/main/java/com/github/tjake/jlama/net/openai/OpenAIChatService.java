@@ -45,6 +45,17 @@ public class OpenAIChatService {
     @Autowired
     private Generator model;
 
+    @GetMapping(value = "/models", produces = "application/json")
+    ListModelsResponse listModels() {
+        return new ListModelsResponse()
+            ._object(ListModelsResponse.ObjectEnum.LIST)
+            .addDataItem(new Model()
+                .id("jlama")
+                .created(0)
+                ._object(Model.ObjectEnum.MODEL)
+                .ownedBy("jlama"));
+    }
+
     /**
      * POST /chat/completions : Creates a model response for the given chat conversation.
      *
