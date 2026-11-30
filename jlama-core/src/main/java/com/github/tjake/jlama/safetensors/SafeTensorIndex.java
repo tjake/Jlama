@@ -80,11 +80,24 @@ public class SafeTensorIndex implements WeightLoader, AutoCloseable {
         }
     }
 
+    /**
+     * Resolve a weight_map path against the model directory and reject
+     * entries that escape it (relative {@code ..} or absolute paths).
+     */
+    static Path resolveWeightFile(Path modelRoot, String weightPath) throws IOException {
+        Path root = modelRoot.toAbsolutePath().normalize();
+        Path resolved = root.resolve(weightPath).normalize();
+        if (!resolved.startsWith(root)) {
+            throw new IOException("weight_map entry escapes the model directory: " + weightPath);
+        }
+        return resolved;
+    }
+
     static void loadWeights(SafeTensorIndex index, Path modelRoot) throws IOException {
         for (Map.Entry<String, String> e : index.weightFileMap.entrySet()) {
             // Only load the file if it's not already loaded
             if (!index.fileMap.containsKey(e.getValue())) {
-                RandomAccessFile raf = new RandomAccessFile(Paths.get(modelRoot.toString(), e.getValue()).toFile(), "r");
+                RandomAccessFile raf = new RandomAccessFile(resolveWeightFile(modelRoot, e.getValue()).toFile(), "r");
                 index.fileMap.put(e.getValue(), raf);
 
                 // Read the first 1MB of the file to get the TensorInfo
